@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MOV Trimmer</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">✂</span> MOV Trimmer</div>
+    <label class="open button" for="file">Open movie</label>
+    <input id="file" type="file" accept="video/*,.mov,.mp4,.mkv,.avi,.mxf,.webm,.m4v" hidden>
+  </header>
+  <main>
+    <section class="editor" aria-label="Preview and source frames">
+      <div class="clip-header">
+        <div><h1 id="clip-name">Source preview</h1><p id="clip-info">Open a movie to start trimming.</p></div>
+        <div class="clip-status">
+          <span id="playback-status" role="status"></span>
+          <span id="preview-status" role="status"></span>
+        </div>
+      </div>
+      <div class="screen" id="screen">
+        <div id="empty" class="empty">
+          <span class="film" aria-hidden="true">▷</span>
+          <h2>Drop a movie here</h2>
+          <p>MOV, MP4, MKV, and more</p>
+          <label class="button" for="file">Choose a file</label>
+        </div>
+        <div id="open-progress" class="open-progress" hidden>
+          <h2 id="open-stage" role="status">Opening movie</h2>
+          <progress id="open-meter" max="100" aria-labelledby="open-stage"></progress>
+          <p id="open-detail"></p>
+        </div>
+        <video id="video" playsinline preload="metadata" aria-label="Movie playback" hidden></video>
+        <img id="still" alt="Selected source frame" hidden>
+      </div>
+      <div class="transport">
+        <div class="timeline">
+          <div class="track" aria-hidden="true"><div id="selection"></div></div>
+          <input id="scrub" type="range" min="0" max="1" value="0" aria-label="Source frame" disabled>
+        </div>
+        <div class="transport-row">
+          <div class="playback" aria-label="Playback controls">
+            <button id="prev" class="icon" title="Previous frame" aria-label="Previous frame" disabled>◀|</button>
+            <button id="play" class="icon play" aria-label="Play" title="Play" disabled>▶</button>
+            <button id="next" class="icon" title="Next frame" aria-label="Next frame" disabled>|▶</button>
+          </div>
+          <output id="position">—</output>
+          <div class="marks">
+            <button id="mark-in" title="Mark in (I)" disabled>Mark In <kbd>I</kbd></button>
+            <button id="mark-out" title="Mark out (O)" disabled>Mark Out <kbd>O</kbd></button>
+          </div>
+        </div>
+      </div>
+      <p id="source-error" class="error" role="alert" hidden></p>
+    </section>
+    <aside>
+      <form id="settings">
+        <fieldset id="controls" disabled>
+          <section>
+            <h2>Trim range</h2>
+            <div class="segments" role="group" aria-label="Trim input mode">
+              <button type="button" id="frame-mode" aria-pressed="true">Frames</button>
+              <button type="button" id="time-mode" aria-pressed="false">Timecode</button>
+            </div>
+            <p>Starts at the first source frame. Both endpoints are included.</p>
+            <div class="trim-boundaries">
+              <div class="pair" id="frame-fields">
+                <label>In frame<input id="first" type="number" min="0" step="1" value="0" required></label>
+                <label>Out frame<input id="last" type="number" min="0" step="1" value="0" required></label>
+              </div>
+              <div class="time-fields" id="time-fields" hidden>
+                <label>Timecode format
+                  <select id="time-format">
+                    <option value="counter">Frame counter · MM:SS:FF</option>
+                    <option value="clock">Elapsed time · HH:MM:SS</option>
+                  </select>
+                </label>
+                <div class="pair">
+                  <label>In timecode<input id="first-time" type="text" spellcheck="false" autocomplete="off" required disabled></label>
+                  <label>Out timecode<input id="last-time" type="text" spellcheck="false" autocomplete="off" required disabled></label>
+                </div>
+              </div>
+              <div class="pair">
+                <button type="button" id="jump-in" disabled>Jump to In</button>
+                <button type="button" id="jump-out" disabled>Jump to Out</button>
+              </div>
+              <p id="time-hint" hidden></p>
+            </div>
+            <label>Duration in source frames<input id="frame-duration" type="number" min="1" step="1" value="1" required></label>
+            <output id="duration">—</output>
+          </section>
+          <section>
+            <h2>Output</h2>
+            <label>Frame rate
+              <input id="fps" type="text" list="rates" placeholder="Keep source timing" autocomplete="off">
+              <datalist id="rates"><option value="24000/1001"><option value="24"><option value="25"><option value="30000/1001"><option value="30"><option value="50"><option value="60000/1001"><option value="60"></datalist>
+            </label>
+            <p>Leave blank to keep source timing. Enter a rate such as 24 or 24000/1001.</p>
+            <label class="check"><input id="minimax" type="checkbox"> Use Minimax lengths</label>
+            <div id="minimax-settings" class="minimax-settings" hidden>
+              <label>Minimax output frames at 24 FPS
+                <input id="minimax-frames" type="number" min="5" step="17" placeholder="Auto" aria-describedby="minimax-help" disabled>
+              </label>
+              <div class="pair">
+                <button type="button" id="minimax-shorter" aria-label="Previous Minimax length">−17</button>
+                <button type="button" id="minimax-longer" aria-label="Next Minimax length">+17</button>
+              </div>
+              <p id="minimax-help">Enter a target or step through valid lengths. Clear the field to round the current trim. The In point stays fixed.</p>
+              <output id="minimax-length" aria-live="polite"></output>
+            </div>
+            <div class="pair">
+              <label>Width <span>px</span><input id="width" type="number" min="2" max="16384" placeholder="Source"></label>
+              <label>Height <span>px</span><input id="height" type="number" min="2" max="16384" placeholder="Source"></label>
+            </div>
+            <label>Format
+              <select id="mode">
+                <option value="lossless">Lossless · FFV1 / MKV</option>
+                <option value="mp4">High quality · H.264 / MP4</option>
+              </select>
+            </label>
+          </section>
+          <section class="destination">
+            <h2>Save to</h2>
+            <label>Output folder<input id="output-folder" type="text" spellcheck="false" autocomplete="off"></label>
+            <p>Relative paths start in the default folder. The app adds an FPS subfolder.</p>
+            <label>Output name<input id="output-name" type="text" spellcheck="false" autocomplete="off"></label>
+            <p id="destination">—</p>
+            <button type="button" id="export" class="primary">Export clip <span aria-hidden="true">↗</span></button>
+          </section>
+        </fieldset>
+        <progress id="export-progress" aria-label="Export progress" max="100" hidden></progress>
+        <p id="export-status" role="status" hidden></p>
+      </form>
+    </aside>
+  </main>
+</body>
+</html>
