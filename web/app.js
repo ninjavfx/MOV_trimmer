@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const video = $("video");
-const still = $("still");
+let still = $("still");
 const scrub = $("scrub");
 const first = $("first");
 const last = $("last");
@@ -25,9 +25,10 @@ let clip;
 let index = 0;
 let generation = 0;
 let previewVersion = 0;
-let previewTimer;
 let frameRequest;
 let frameURL;
+let scrubTimer;
+let scrubPreview;
 let playerReady = false;
 let exporting = false;
 let playbackIntent = 0;
@@ -101,42 +102,102 @@ function updatePosition() {
   $("next").disabled = index === clip.times.length - 1;
 }
 
-function renderFrame() {
-  clearTimeout(previewTimer);
+function cancelFramePreview() {
   frameRequest?.abort();
-  const version = ++previewVersion;
-  const url = `/api/clip/${clip.id}/frame/${index}`;
-  still.hidden = true;
-  video.hidden = true;
-  status.textContent = "Loading source frame…";
-  previewTimer = setTimeout(async () => {
-    const request = new AbortController();
-    frameRequest = request;
-    try {
-      const response = await fetch(url, { signal: request.signal });
-      if (!response.ok) throw new Error("Could not load this source frame.");
-      const blob = await response.blob();
-      if (version !== previewVersion) return;
-      if (frameURL) URL.revokeObjectURL(frameURL);
-      frameURL = URL.createObjectURL(blob);
-      still.src = frameURL;
-      still.hidden = false;
-      status.textContent = "";
-    } catch (error) {
-      if (version === previewVersion && error.name !== "AbortError") {
-        status.textContent = error.message;
-      }
-    }
-  }, 75);
+  return ++previewVersion;
 }
 
-function goTo(frame) {
-  if (!clip) return;
+async function renderFrame() {
+  const version = cancelFramePreview();
+  const url = `/api/clip/${clip.id}/frame/${index}`;
+  status.textContent = "Loading source frame…";
+  const request = new AbortController();
+  frameRequest = request;
+  let nextURL;
+  try {
+    const response = await fetch(url, { signal: request.signal });
+    if (!response.ok) throw new Error("Could not load this source frame.");
+    const blob = await response.blob();
+    if (version !== previewVersion) return;
+    nextURL = URL.createObjectURL(blob);
+    const nextStill = still.cloneNode(false);
+    nextStill.src = nextURL;
+    await nextStill.decode();
+    if (version !== previewVersion) return;
+    stopScrubbing();
+    nextStill.hidden = false;
+    still.replaceWith(nextStill);
+    still = nextStill;
+    video.hidden = true;
+    if (frameURL) URL.revokeObjectURL(frameURL);
+    frameURL = nextURL;
+    nextURL = undefined;
+    status.textContent = "";
+  } catch (error) {
+    if (version === previewVersion && error.name !== "AbortError") {
+      status.textContent = error.message;
+    }
+  } finally {
+    if (nextURL) URL.revokeObjectURL(nextURL);
+    if (frameRequest === request) frameRequest = undefined;
+  }
+}
+
+function setPosition(frame) {
   playbackIntent++;
   video.pause();
   index = Math.min(clip.times.length - 1, Math.max(0, frame));
   updatePosition();
+}
+
+function stopScrubbing() {
+  clearTimeout(scrubTimer);
+  scrubTimer = undefined;
+  scrubPreview = undefined;
+}
+
+function goTo(frame) {
+  if (!clip) return;
+  stopScrubbing();
+  setPosition(frame);
   renderFrame();
+}
+
+function seekToFrame() {
+  // Seek just inside the requested frame to account for container timestamp rounding.
+  video.currentTime = clip.times[index] + 0.00002;
+}
+
+function updateScrubPreview() {
+  if (!scrubPreview || !playerReady || video.seeking) return;
+  if (scrubPreview.frame !== undefined && video.readyState >= video.HAVE_CURRENT_DATA) {
+    video.hidden = false;
+    still.hidden = true;
+  }
+  // Finish each seek before seeking to the latest slider position.
+  if (scrubPreview.frame === index) return;
+  scrubPreview.frame = index;
+  seekToFrame();
+}
+
+function finishScrub() {
+  if (scrubTimer === undefined) return;
+  clearTimeout(scrubTimer);
+  scrubTimer = undefined;
+  renderFrame();
+}
+
+function scrubTimeline() {
+  if (!clip) return;
+  if (scrubTimer === undefined) {
+    cancelFramePreview();
+    status.textContent = "";
+    scrubPreview ??= {};
+  }
+  setPosition(scrub.valueAsNumber);
+  clearTimeout(scrubTimer);
+  scrubTimer = setTimeout(finishScrub, 180);
+  updateScrubPreview();
 }
 
 function nominalRate() {
@@ -429,9 +490,11 @@ async function openMovie(file) {
   playbackIntent++;
   playerReady = false;
   clip = null;
-  previewVersion++;
-  clearTimeout(previewTimer);
-  frameRequest?.abort();
+  stopScrubbing();
+  cancelFramePreview();
+  still.removeAttribute("src");
+  if (frameURL) URL.revokeObjectURL(frameURL);
+  frameURL = undefined;
   video.pause();
   video.removeAttribute("src");
   video.load();
@@ -513,16 +576,16 @@ async function togglePlayback() {
   }
   const intent = ++playbackIntent;
   if (index === clip.times.length - 1) index = 0;
-  previewVersion++;
-  clearTimeout(previewTimer);
-  frameRequest?.abort();
-  // Seek just inside the requested frame to account for container timestamp rounding.
-  video.currentTime = clip.times[index] + 0.00002;
-  still.hidden = true;
-  video.hidden = false;
+  stopScrubbing();
+  cancelFramePreview();
+  seekToFrame();
   status.textContent = "";
   try {
     await video.play();
+    if (intent === playbackIntent && !video.paused) {
+      video.hidden = false;
+      still.hidden = true;
+    }
   } catch (error) {
     if (intent === playbackIntent) {
       renderFrame();
@@ -550,7 +613,9 @@ video.addEventListener("loadedmetadata", () => {
   playerReady = true;
   playbackStatus.textContent = "";
   $("play").disabled = false;
+  updateScrubPreview();
 });
+video.addEventListener("seeked", updateScrubPreview);
 video.addEventListener("error", () => {
   if (!video.getAttribute("src")) return;
   playerReady = false;
@@ -587,7 +652,8 @@ screen.addEventListener("drop", (event) => {
   screen.classList.remove("drag");
   openMovie(event.dataTransfer.files[0]);
 });
-scrub.addEventListener("input", () => goTo(scrub.valueAsNumber));
+scrub.addEventListener("input", scrubTimeline);
+scrub.addEventListener("change", finishScrub);
 $("prev").addEventListener("click", () => goTo(index - 1));
 $("next").addEventListener("click", () => goTo(index + 1));
 $("play").addEventListener("click", togglePlayback);
